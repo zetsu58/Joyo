@@ -1,0 +1,94 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Yakın</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+:root{--bg:#1b1530;--sf:#2a2147;--tx:#f3eeff;--mu:#a79cc9;--ac:#ff5e8a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 'Bricolage Grotesque',system-ui,sans-serif}
+main{max-width:480px;margin:0 auto;padding:16px 16px 84px}h1{font-weight:800;font-size:2.2rem;margin:.2em 0}
+input,textarea,button{font:inherit;color:inherit;border:0;border-radius:12px;padding:12px;background:var(--sf);width:100%;margin:4px 0}
+button{background:var(--ac);font-weight:600;cursor:pointer;width:auto;padding:12px 18px}button.g{background:var(--sf)}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--tx)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--sf);padding:6px}nav button{flex:1;background:none;color:var(--mu);border-radius:10px}
+nav button.on{color:var(--tx);background:var(--bg)}[hidden]{display:none!important}
+#card{background:var(--sf);border-radius:24px;overflow:hidden;min-height:200px}#card img{width:100%;aspect-ratio:3/4;object-fit:cover;background:#3a2f60}
+#card div{padding:14px}#card h3{margin:0;font-size:1.5rem}.row{display:flex;gap:10px;justify-content:center;margin:14px 0}
+.row button{font-size:1.4rem;border-radius:50%;width:64px;height:64px;padding:0}
+.li button{display:block;width:100%;text-align:left;margin:6px 0;background:var(--sf)}
+#msgs{height:50vh;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:8px 0}
+#msgs div{background:var(--sf);padding:8px 12px;border-radius:14px;max-width:80%;align-self:flex-start;word-break:break-word}#msgs .me{background:var(--ac);align-self:flex-end}
+</style></head><body><main>
+<section id="auth"><h1>Yakın</h1><p style="color:var(--mu)">İlgi alanların benzer insanlarla tanış, sohbet et, sesli odalarda buluş.</p>
+<input id="em" type="email" placeholder="E-posta" autocomplete="email"><input id="pw" type="password" placeholder="Şifre (en az 6 karakter)" autocomplete="current-password">
+<label><input id="age18" type="checkbox" style="width:auto"> 18 yaşından büyüğüm</label>
+<div class="row"><button onclick="auth(false)">Giriş yap</button><button class="g" onclick="auth(true)">Kayıt ol</button></div></section>
+<section id="discover" hidden><div id="card"></div>
+<div class="row"><button class="g" onclick="swipe(false)" aria-label="Geç">✕</button><button onclick="swipe(true)" aria-label="Beğen">♥</button></div>
+<button class="g" onclick="report()">Şikayet et ve engelle</button></section>
+<section id="matches" hidden><h2>Eşleşmeler</h2><div id="mlist" class="li"></div>
+<div id="chat" hidden><h3 id="chatTitle"></h3><div id="msgs"></div><input id="msgIn" placeholder="Mesaj yaz" onkeydown="event.key=='Enter'&&send()"><button onclick="send()">Gönder</button></div></section>
+<section id="rooms" hidden><h2>Sesli odalar</h2><input id="rName" placeholder="Oda adı"><button onclick="createRoom()">Oda aç</button>
+<div id="rlist" class="li"></div>
+<div id="roomView" hidden><h3>Odadasın</h3><div id="audios"></div><button id="mic" onclick="toggleMic()">🎙 Mikrofon açık</button> <button class="g" onclick="leaveRoom()">Odadan çık</button></div></section>
+<section id="profile" hidden><h2>Profilin</h2><input id="pName" placeholder="Adın"><input id="pAge" type="number" min="18" placeholder="Yaş (18+)">
+<input id="pCity" placeholder="Şehir"><textarea id="pBio" rows="3" placeholder="Kendini anlat"></textarea><input id="pInt" placeholder="İlgi alanları (virgülle)">
+<input id="pFile" type="file" accept="image/*"><button onclick="saveProfile()">Kaydet</button> <button class="g" onclick="sb.auth.signOut().then(init)">Çıkış</button></section>
+</main>
+<nav id="nav" hidden><button data-s="discover">Keşfet</button><button data-s="matches">Mesajlar</button><button data-s="rooms">Odalar</button><button data-s="profile">Profil</button></nav>
+<script>
+const SB_URL='https://tjaubpgxixgyvnoxamqm.supabase.co',SB_KEY='sb_publishable_Un0BK9_BZkF4Wqj2luGIAQ_2PKOEtyS';
+const sb=supabase.createClient(SB_URL,SB_KEY),$=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let me,prof,queue=[],cur,matchId,chan,sock,stream,peers={},muted=false;
+const ICE={iceServers:[{urls:'stun:stun.l.google.com:19302'}]}; // gerekirse buraya ücretsiz TURN ekle
+function show(id){document.querySelectorAll('main>section').forEach(s=>s.hidden=s.id!=id);$('#nav').hidden=id=='auth';
+ document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.s==id));
+ if(id=='discover')loadDeck();if(id=='matches')loadMatches();if(id=='rooms')loadRooms();if(id=='profile'&&prof){pName.value=prof.name;pAge.value=prof.age;pCity.value=prof.city||'';pBio.value=prof.bio||'';pInt.value=prof.interests||''}}
+$('#nav').onclick=e=>{const s=e.target.dataset.s;if(s){if(!prof&&s!='profile')return alert('Önce profilini oluştur');show(s)}};
+async function auth(up){if(up&&!$('#age18').checked)return alert('Devam etmek için 18+ onayı gerekli');
+ const f={email:$('#em').value,password:$('#pw').value};const {error}=up?await sb.auth.signUp(f):await sb.auth.signInWithPassword(f);
+ if(error)return alert(error.message);init()}
+async function init(){const {data:{user}}=await sb.auth.getUser();if(!user){me=prof=null;return show('auth')}me=user;
+ const {data}=await sb.from('profiles').select('*').eq('id',me.id).maybeSingle();prof=data;show(prof?'discover':'profile')}
+async function saveProfile(){const age=+$('#pAge').value;if(!$('#pName').value.trim()||age<18)return alert('Ad ve 18+ yaş gerekli');
+ let url=prof?.photo_url;const f=$('#pFile').files[0];
+ if(f){const p=me.id+'/'+Date.now();const {error}=await sb.storage.from('avatars').upload(p,f);if(!error)url=sb.storage.from('avatars').getPublicUrl(p).data.publicUrl}
+ const row={id:me.id,name:$('#pName').value.trim(),age,city:$('#pCity').value,bio:$('#pBio').value,interests:$('#pInt').value,photo_url:url};
+ const {error}=await sb.from('profiles').upsert(row);if(error)return alert(error.message);prof=row;show('discover')}
+async function loadDeck(){const [{data:s},{data:b}]=await Promise.all([sb.from('swipes').select('target').eq('swiper',me.id),sb.from('blocks').select('blocked').eq('blocker',me.id)]);
+ const skip=new Set([me.id,...(s||[]).map(x=>x.target),...(b||[]).map(x=>x.blocked)]);
+ const {data}=await sb.from('profiles').select('*').limit(60);queue=(data||[]).filter(p=>!skip.has(p.id));next()}
+function next(){cur=queue.shift();$('#card').innerHTML=cur?`<img src="${esc(cur.photo_url)}" alt=""><div><h3>${esc(cur.name)}, ${cur.age}</h3><small>${esc(cur.city)}</small><p>${esc(cur.bio)}</p><small>${esc(cur.interests)}</small></div>`:'<div><p>Şimdilik gösterecek kimse kalmadı. Biraz sonra tekrar bak.</p></div>'}
+async function swipe(liked){if(!cur)return;const t=cur;await sb.from('swipes').insert({swiper:me.id,target:t.id,liked});
+ if(liked){const {data}=await sb.from('matches').select('id').or(`and(a.eq.${me.id},b.eq.${t.id}),and(a.eq.${t.id},b.eq.${me.id})`);if(data?.length)alert('Eşleştiniz: '+t.name)}next()}
+async function report(){if(!cur)return;const r=prompt('Şikayet nedeni?');if(!r)return;
+ await sb.from('reports').insert({reporter:me.id,target:cur.id,reason:r});await sb.from('blocks').insert({blocker:me.id,blocked:cur.id});next()}
+async function loadMatches(){const {data}=await sb.from('matches').select('id,a,b');const ids=(data||[]).map(m=>m.a==me.id?m.b:m.a);
+ const {data:ps}=ids.length?await sb.from('profiles').select('id,name').in('id',ids):{data:[]};const nm=Object.fromEntries((ps||[]).map(p=>[p.id,p.name]));
+ $('#mlist').innerHTML=(data||[]).map(m=>`<button data-m="${m.id}" data-n="${esc(nm[m.a==me.id?m.b:m.a])}">${esc(nm[m.a==me.id?m.b:m.a])}</button>`).join('')||'<p>Henüz eşleşme yok. Keşfet sekmesinde kaydır.</p>'}
+$('#mlist').onclick=e=>{if(e.target.dataset.m)openChat(+e.target.dataset.m,e.target.dataset.n)};
+async function openChat(id,name){matchId=id;$('#chatTitle').textContent=name;$('#chat').hidden=false;$('#msgs').innerHTML='';
+ const {data}=await sb.from('messages').select('*').eq('match_id',id).order('created_at');(data||[]).forEach(addMsg);
+ if(chan)sb.removeChannel(chan);chan=sb.channel('m'+id).on('postgres_changes',{event:'INSERT',schema:'public',table:'messages',filter:'match_id=eq.'+id},p=>addMsg(p.new)).subscribe()}
+function addMsg(m){const d=document.createElement('div');d.className=m.sender==me.id?'me':'';d.textContent=m.body;$('#msgs').append(d);$('#msgs').scrollTop=1e9}
+async function send(){const t=$('#msgIn').value.trim();if(!t||!matchId)return;$('#msgIn').value='';await sb.from('messages').insert({match_id:matchId,sender:me.id,body:t})}
+function conn(){if(sock)return;sock=io();sock.on('rooms',l=>{$('#rlist').innerHTML=l.map(r=>`<button data-r="${r.id}">${esc(r.name)} (${r.n}/6)</button>`).join('')||'<p>Açık oda yok. İlk odayı sen aç.</p>'});
+ sock.on('peers',ids=>ids.forEach(call));sock.on('signal',onSignal);sock.on('left',drop);sock.on('full',()=>alert('Oda dolu'))}
+function loadRooms(){conn();sock.emit('list')}
+$('#rlist').onclick=e=>{if(e.target.dataset.r)joinRoom(e.target.dataset.r)};
+function createRoom(){const n=$('#rName').value.trim();if(!n)return;conn();sock.emit('create',n,id=>joinRoom(id))}
+async function joinRoom(id){if(stream)leaveRoom();try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch{return alert('Mikrofon izni gerekli')}
+ conn();sock.emit('join',{id,name:prof.name});$('#roomView').hidden=false;muted=false}
+function leaveRoom(){sock.emit('leave');Object.keys(peers).forEach(drop);stream?.getTracks().forEach(t=>t.stop());stream=null;$('#roomView').hidden=true}
+function toggleMic(){muted=!muted;stream.getAudioTracks()[0].enabled=!muted;$('#mic').textContent=muted?'🔇 Mikrofon kapalı':'🎙 Mikrofon açık'}
+function pc(id){if(peers[id])return peers[id];const c=new RTCPeerConnection(ICE);stream.getTracks().forEach(t=>c.addTrack(t,stream));
+ c.onicecandidate=e=>e.candidate&&sock.emit('signal',{to:id,data:{ice:e.candidate}});
+ c.ontrack=e=>{let a=document.getElementById('a'+id);if(!a){a=document.createElement('audio');a.id='a'+id;a.autoplay=true;$('#audios').append(a)}a.srcObject=e.streams[0]};return peers[id]=c}
+async function call(id){const c=pc(id);await c.setLocalDescription(await c.createOffer());sock.emit('signal',{to:id,data:{sdp:c.localDescription}})}
+async function onSignal({from,data}){if(!stream)return;const c=pc(from);
+ if(data.sdp){await c.setRemoteDescription(data.sdp);if(data.sdp.type=='offer'){await c.setLocalDescription(await c.createAnswer());sock.emit('signal',{to:from,data:{sdp:c.localDescription}})}}
+ else if(data.ice){try{await c.addIceCandidate(data.ice)}catch{}}}
+function drop(id){peers[id]?.close();delete peers[id];document.getElementById('a'+id)?.remove()}
+init();
+</script></body></html>
